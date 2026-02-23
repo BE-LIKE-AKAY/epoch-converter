@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Epoch Time Laboratory</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+body{
+  background:#050b14;
+  color:#e6edf3;
+  font-family:monospace;
+  margin:0;
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  min-height:100vh;
+}
+.app{
+  background:#0d1117;
+  width:100%;
+  max-width:850px;
+  padding:20px;
+  border-radius:12px;
+  box-shadow:0 0 30px rgba(0,255,255,0.15);
+}
+h1{text-align:center;color:#58a6ff;}
+.section{margin-top:20px;}
+input,select,button,textarea{
+  width:100%;
+  padding:10px;
+  margin-top:8px;
+  background:#050b14;
+  color:#e6edf3;
+  border:1px solid #30363d;
+  border-radius:6px;
+}
+button{
+  background:#238636;
+  border:none;
+  cursor:pointer;
+}
+button:hover{background:#2ea043;}
+.copy{background:#1f6feb;}
+.copy:hover{background:#388bfd;}
+.output{
+  background:#010409;
+  padding:10px;
+  border-radius:6px;
+  margin-top:8px;
+  white-space:pre-wrap;
+}
+.live{text-align:center;color:#7ee787;}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+.history{max-height:150px;overflow-y:auto;font-size:0.85rem;}
+footer{text-align:center;margin-top:10px;opacity:0.6;font-size:0.8rem;}
+</style>
+</head>
+<body>
+
+<div class="app">
+<h1>⏱ Epoch Time Laboratory</h1>
+<div class="live" id="liveClock"></div>
+
+<!-- CONVERTER -->
+<div class="section">
+<label>Unix Timestamp (auto-detect sec/ms):</label>
+<input id="unixInput" placeholder="1700000000 or 1700000000000">
+<select id="tzSelect"></select>
+<button onclick="unixToDate()">Convert → Human</button>
+<div class="output" id="humanOut"></div>
+<button class="copy" onclick="copyText('humanOut')">Copy Output</button>
+</div>
+
+<div class="section">
+<label>Human Date / ISO 8601:</label>
+<input id="dateInput" placeholder="2026-02-23T18:00:00">
+<button onclick="dateToUnix()">Convert → Unix</button>
+<div class="output" id="unixOut"></div>
+<button class="copy" onclick="copyText('unixOut')">Copy Output</button>
+</div>
+
+<!-- GENERATOR -->
+<div class="section">
+<h3>🧪 Unix Timestamp Generator</h3>
+<label>Start Time (Unix or ISO):</label>
+<input id="genStart" placeholder="1700000000 or 2026-02-23T00:00:00">
+
+<div class="row">
+  <div>
+    <label>Gap (seconds):</label>
+    <input type="number" id="genGap" value="60">
+  </div>
+  <div>
+    <label>Quantity:</label>
+    <input type="number" id="genQty" value="10">
+  </div>
+</div>
+
+<button onclick="generateSeries()">Generate Series</button>
+<div class="output" id="genOut"></div>
+<button class="copy" onclick="copyText('genOut')">Copy Generated List</button>
+</div>
+
+<!-- JSON -->
+<div class="section">
+<label>JSON Output:</label>
+<textarea id="jsonOut" rows="4" readonly></textarea>
+<button class="copy" onclick="copyJSON()">Copy JSON</button>
+</div>
+
+<!-- HISTORY -->
+<div class="section">
+<label>Conversion History:</label>
+<div class="output history" id="history"></div>
+<button onclick="clearHistory()">Clear History</button>
+</div>
+
+<footer>Client-side only · No backend · GitHub Pages ready</footer>
+</div>
+
+<script>
+const tzSelect=document.getElementById("tzSelect");
+Intl.supportedValuesOf("timeZone").forEach(tz=>{
+  const o=document.createElement("option");
+  o.value=tz;o.text=tz;tzSelect.appendChild(o);
+});
+tzSelect.value=Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+function updateClock(){
+  const now=Date.now();
+  document.getElementById("liveClock").innerText=
+    "Now: "+Math.floor(now/1000)+" ("+now+" ms)";
+}
+setInterval(updateClock,1000);updateClock();
+
+function unixToDate(){
+  let ts=document.getElementById("unixInput").value.trim();
+  if(!ts)return;
+  if(ts.length<=10) ts*=1000;
+  const d=new Date(Number(ts));
+  const tz=tzSelect.value;
+  const human=new Intl.DateTimeFormat("en-GB",{
+    timeZone:tz,dateStyle:"full",timeStyle:"long"
+  }).format(d);
+
+  const out=`UTC: ${d.toUTCString()}
+Local: ${d.toString()}
+${tz}: ${human}
+ISO: ${d.toISOString()}`;
+
+  document.getElementById("humanOut").innerText=out;
+  setJSON({type:"unix_to_date",input:ts,iso:d.toISOString()});
+  logHistory("Unix → Date",ts);
+}
+
+function dateToUnix(){
+  const val=document.getElementById("dateInput").value.trim();
+  if(!val)return;
+  const d=new Date(val);
+  const sec=Math.floor(d.getTime()/1000);
+  const ms=d.getTime();
+
+  const out=`Seconds: ${sec}
+Milliseconds: ${ms}
+ISO: ${d.toISOString()}
+UTC: ${d.toUTCString()}`;
+
+  document.getElementById("unixOut").innerText=out;
+  setJSON({type:"date_to_unix",input:val,seconds:sec,ms:ms});
+  logHistory("Date → Unix",val);
+}
+
+function generateSeries(){
+  let start=document.getElementById("genStart").value.trim();
+  let gap=parseInt(document.getElementById("genGap").value);
+  let qty=parseInt(document.getElementById("genQty").value);
+  if(!start||!gap||!qty)return;
+
+  let base;
+  if(!isNaN(start)){
+    if(start.length<=10) base=Number(start)*1000;
+    else base=Number(start);
+  }else{
+    base=new Date(start).getTime();
+  }
+
+  let arr=[];
+  for(let i=0;i<qty;i++){
+    arr.push(Math.floor((base+(gap*1000*i))/1000));
+  }
+
+  document.getElementById("genOut").innerText=arr.join("\n");
+  setJSON({type:"generator",start:start,gap_seconds:gap,quantity:qty,output:arr});
+  logHistory("Generated Series",`${qty} items`);
+}
+
+function copyText(id){
+  const el=document.getElementById(id);
+  navigator.clipboard.writeText(el.value||el.innerText);
+}
+
+function copyJSON(){
+  navigator.clipboard.writeText(document.getElementById("jsonOut").value);
+}
+
+function setJSON(obj){
+  document.getElementById("jsonOut").value=JSON.stringify(obj,null,2);
+}
+
+function logHistory(type,val){
+  const h=document.getElementById("history");
+  const line=`[${new Date().toLocaleTimeString()}] ${type}: ${val}\n`;
+  h.innerText=line+h.innerText;
+}
+
+function clearHistory(){
+  document.getElementById("history").innerText="";
+}
+
+const params=new URLSearchParams(window.location.search);
+if(params.get("ts")){
+  document.getElementById("unixInput").value=params.get("ts");
+  unixToDate();
+}
+</script>
+
+</body>
+</html>
